@@ -1,0 +1,50 @@
+name: Pull Request Checks
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - synchronize
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conventional-commits:
+    name: Check conventional commits
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_reusable-conventional-commits.yml
+
+  # ----------------------------- aggregate gate
+  pr-checks-complete:
+    name: PR checks complete
+
+    if: ${{ always() }}
+    needs:
+      - conventional-commits
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Verify no PR check failed or was cancelled
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          echo "Upstream job results: $RESULTS"
+          IFS=',' read -ra OUTCOMES <<< "$RESULTS"
+          failed=0
+          for outcome in "${OUTCOMES[@]}"; do
+            case "$outcome" in
+              success|skipped) ;;
+              *) echo "::error::A PR check ended with result '$outcome'"; failed=1 ;;
+            esac
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more PR checks failed or were cancelled."
+            exit 1
+          fi
+          echo "All PR checks passed (or were skipped for unchanged services)."
